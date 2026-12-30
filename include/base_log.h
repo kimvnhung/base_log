@@ -71,6 +71,9 @@ inline std::string make_function_tag(const char* tag, const char* file, int line
 
 /// Only forward declaration of dispatcher (defined in .cpp)
 void log_dispatch(const char* type, const char* tag, const std::string& message);
+// Emits a fully structured record through the same sinks and console dispatcher.
+// A zero timestamp or sequence is assigned by the logger.
+void log_emit_record(LogRecord record);
 
 template<typename... Args>
 void log_message(const char* type, const char* tag, const char* format, Args&&... args) {

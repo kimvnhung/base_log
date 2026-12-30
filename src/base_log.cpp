@@ -50,6 +50,46 @@ std::string levelName(const char type)
     default: return "unknown";
     }
 }
+
+void dispatchRecord(const LogRecord &record)
+{
+    std::vector<LogSink> copy;
+    {
+        std::lock_guard lock(sinkMutex());
+        copy.reserve(sinks().size());
+        for (const auto &entry : sinks())
+            copy.push_back(entry.sink);
+    }
+    for (const auto &sink : copy) {
+        try { sink(record); } catch (...) { /* logging must not break producers */ }
+    }
+}
+
+void printRecord(const LogRecord &record, const char levelType)
+{
+#ifdef BASE_LOG_USE_QT
+    const QString formattedMessage = QString("[%1] [%2] [%3] [%4]: %5")
+        .arg(QDateTime::fromMSecsSinceEpoch(record.timestamp_ms).toString("yyyy-MM-dd HH:mm:ss.zzz"))
+        .arg(QString::number(reinterpret_cast<quintptr>(QThread::currentThreadId()), 16))
+        .arg(levelType)
+        .arg(QString::fromStdString(record.context), QString::fromStdString(record.message));
+    switch (levelType) {
+    case 'T': case 'D': qDebug().noquote() << formattedMessage; break;
+    case 'I': qInfo().noquote() << formattedMessage; break;
+    case 'W': qWarning().noquote() << formattedMessage; break;
+    case 'E': case 'C': qCritical().noquote() << formattedMessage; break;
+    default: qDebug().noquote() << formattedMessage; break;
+    }
+#else
+    const auto tt = std::chrono::system_clock::to_time_t(
+        std::chrono::system_clock::now());
+    std::tm tm = *std::localtime(&tt);
+    std::cout << "[" << std::put_time(&tm, "%Y-%m-%d %H:%M:%S") << ":"
+              << std::setfill('0') << std::setw(3) << (record.timestamp_ms % 1000) << "] "
+              << "[" << levelType << "] [" << record.context << "]: "
+              << record.message << std::endl;
+#endif
+}
 }
 
 LogSinkId log_add_sink(LogSink sink)
@@ -89,6 +129,30 @@ std::string log_source()
     return sourceState();
 }
 
+void log_emit_record(LogRecord record)
+{
+    if (record.sequence == 0)
+        record.sequence = nextSequence();
+    if (record.timestamp_ms == 0) {
+        record.timestamp_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+    }
+    if (record.source.empty())
+        record.source = log_source();
+    if (record.code.empty())
+        record.code = record.context;
+    if (record.context.empty())
+        record.context = record.code;
+
+    const char levelType = record.level == "critical" ? 'C'
+        : record.level == "error" ? 'E'
+        : record.level == "warning" ? 'W'
+        : record.level == "info" ? 'I'
+        : record.level == "debug" ? 'D' : 'T';
+    dispatchRecord(record);
+    printRecord(record, levelType);
+}
+
 void log_dispatch(const char* type, const char* tag, const std::string& message)
 {
     const auto now = std::chrono::system_clock::now();
@@ -106,36 +170,6 @@ void log_dispatch(const char* type, const char* tag, const std::string& message)
     record.context = tagValue;
     record.message = message;
 
-    std::vector<LogSink> copy;
-    {
-        std::lock_guard lock(sinkMutex());
-        copy.reserve(sinks().size());
-        for (const auto &entry : sinks())
-            copy.push_back(entry.sink);
-    }
-    for (const auto &sink : copy) {
-        try { sink(record); } catch (...) { /* logging must not break producers */ }
-    }
-
-#ifdef BASE_LOG_USE_QT
-    const QString formattedMessage = QString("[%1] [%2] [%3] [%4]: %5")
-        .arg(QDateTime::fromMSecsSinceEpoch(timestamp).toString("yyyy-MM-dd HH:mm:ss.zzz"))
-        .arg(QString::number(reinterpret_cast<quintptr>(QThread::currentThreadId()), 16))
-        .arg(type ? type : "?")
-        .arg(QString::fromStdString(tagValue), QString::fromStdString(message));
-    switch(levelType) {
-        case 'T': case 'D': qDebug().noquote() << formattedMessage; break;
-        case 'I': qInfo().noquote() << formattedMessage; break;
-        case 'W': qWarning().noquote() << formattedMessage; break;
-        case 'E': case 'C': qCritical().noquote() << formattedMessage; break;
-        default: qDebug().noquote() << formattedMessage; break;
-    }
-#else
-    const auto tt = std::chrono::system_clock::to_time_t(now);
-    std::tm tm = *std::localtime(&tt);
-    std::cout << "[" << std::put_time(&tm, "%Y-%m-%d %H:%M:%S") << ":"
-              << std::setfill('0') << std::setw(3) << (timestamp % 1000) << "] "
-              << "[" << (type ? type : "?") << "] [" << tagValue << "]: "
-              << message << std::endl;
-#endif
+    dispatchRecord(record);
+    printRecord(record, levelType);
 }
