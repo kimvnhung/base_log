@@ -1,8 +1,29 @@
 #pragma once
 
 #include <string>
+#include <cstdint>
+#include <functional>
 #include <fmt/core.h>
 #include <utility>
+
+struct LogRecord {
+    std::uint64_t sequence = 0;
+    std::int64_t timestamp_ms = 0;
+    std::string level;
+    std::string source = "editor";
+    std::string code;
+    std::string context;
+    std::string message;
+};
+
+using LogSink = std::function<void(const LogRecord &)>;
+using LogSinkId = std::uint64_t;
+
+LogSinkId log_add_sink(LogSink sink);
+void log_remove_sink(LogSinkId id);
+void log_remove_all_sinks();
+void log_set_source(const std::string &source);
+std::string log_source();
 
 
 #ifndef LOG_TAG
